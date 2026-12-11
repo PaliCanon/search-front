@@ -1,8 +1,17 @@
-//! The service's shell around `SearchPage` (private): the HTML document ([`shell`], server-rendered) and the app
-//! root ([`App`], what hydration mounts), `AppShell`'s rail with this
-//! service's one Search entry, the footer (handed to `SiteFooter`) carrying
-//! the release badge of the deploy (`crate::release`), the theme and
-//! languages.
+//! The service's shell around `SearchPage` (private): the HTML document
+//! ([`shell`], server-rendered) and the app root ([`App`], what hydration
+//! mounts), `AppShell`'s rail with this service's one Search entry, the
+//! footer (handed to `SiteFooter`) carrying the release badge of the deploy
+//! (`crate::release`), the theme and languages.
+//!
+//! It also writes the head. [`App`] writes a default title, the site's
+//! name, and `SiteHead`: the share card every document carries.
+//! `RouteHead`, rendered by the layout inside the router, writes the page's
+//! head from the router's location. On `/`: the home's title and the
+//! description in the render's language; then the canonical link, `og:url`
+//! and the `WebSite` structured data when it is the home, or `noindex` when
+//! it is a page of results (`?q=`). On any other path it writes nothing:
+//! the not-found page writes its own.
 
 use leptos::prelude::*;
 use leptos_i18n::td_string;
@@ -21,9 +30,13 @@ use crate::catalogue::strings;
 use crate::components::not_found::NotFoundPage;
 use crate::components::site_footer::SiteFooter;
 use crate::fragment::{SearchProvider, SearchRoutes};
+use crate::page::is_home;
 #[cfg(feature = "ssr")]
 use crate::release::{ENV_META, ReleaseInfo, SHA_META};
 use crate::search::site::SiteBackend;
+use crate::seo::json_ld::{self, JsonLd};
+use crate::seo::titles::HOME;
+use crate::seo::{PageHead, SITE_NAME, SiteHead};
 
 /// The HTML document around the app, rendered on the server. `data-theme`
 /// and `lang` follow the request's cookies ([`theme_attribute`],
@@ -86,7 +99,8 @@ pub fn App() -> impl IntoView {
     provide_language();
     provide_meta_context();
     view! {
-        <Title text="PaliCanon — Search" />
+        <Title text=SITE_NAME />
+        <SiteHead />
         <Router>
             <Layout />
         </Router>
@@ -138,6 +152,7 @@ fn nav(current: Signal<String>) -> NavList {
 fn Layout() -> impl IntoView {
     let location = use_location();
     view! {
+        <RouteHead />
         <SearchProvider backend=SiteBackend::new()>
             <AppShell
                 appearance=ShellAppearance::Editorial
@@ -152,6 +167,32 @@ fn Layout() -> impl IntoView {
                 </Routes>
             </AppShell>
         </SearchProvider>
+    }
+}
+
+/// The head of the route: on `/`, [`PageHead`] with the home's title and
+/// the description in the render's language, the canonical `/`, and
+/// `noindex` when the URL asks a search ([`is_home`] says no); the
+/// `WebSite` JSON-LD on the home only. On any other path, nothing (the
+/// not-found page writes its own). It reads the router's location through
+/// a memo and renders under a closure, so a search made in the browser
+/// swaps the head. The query's text reaches no tag.
+#[component]
+fn RouteHead() -> impl IntoView {
+    let location = use_location();
+    // `Some(is the home)` on `/`, `None` elsewhere.
+    let route =
+        Memo::new(move |_| (location.pathname.get() == "/").then(|| location.query.with(is_home)));
+    move || {
+        route.get().map(|home| {
+            let description = td_string!(strings().locale(), seo_description).to_owned();
+            let json_ld =
+                home.then(|| view! { <JsonLd json=json_ld::script(vec![json_ld::website()]) /> });
+            view! {
+                <PageHead title=HOME.to_owned() description path="/".to_owned() noindex=!home />
+                {json_ld}
+            }
+        })
     }
 }
 

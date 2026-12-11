@@ -155,7 +155,12 @@ async fn serve(source: Source) -> SocketAddr {
 
 /// The router over `source` and `origin`.
 async fn serve_with(source: Source, origin: Origin) -> SocketAddr {
-    let options = LeptosOptions::builder().output_name("search-front").build();
+    // The site root holds `app/public`, as cargo-leptos copies it there
+    // (`assets-dir`): the static files are served as in production.
+    let options = LeptosOptions::builder()
+        .output_name("search-front")
+        .site_root(concat!(env!("CARGO_MANIFEST_DIR"), "/public"))
+        .build();
     let app = router(options, Arc::new(source), origin);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -237,6 +242,13 @@ async fn an_unknown_path_is_a_404() {
     let addr = mock_server().await;
     let page = get(addr, "/no/such/page").await;
     assert_eq!(page.status, Some(404), "{}", page.body);
+    let head = head_of(&page.body);
+    assert!(
+        head.contains("<title>Anattā · PaliCanon Search</title>"),
+        "{head}"
+    );
+    assert_eq!(head.matches(ROBOTS_NOINDEX).count(), 1, "{head}");
+    assert!(!page.body.contains(r#"rel="canonical""#), "{head}");
 }
 
 #[tokio::test]
@@ -780,11 +792,21 @@ async fn other_paths_are_not_moved() {
     }
 }
 
-/// `/robots.txt`: everything allowed, the sitemap named, GET and HEAD,
-/// asked not to be indexed itself (`X-Robots-Tag`).
+/// The rule of `bot`'s group in a robots.txt: the first line after its
+/// `User-agent` line that names no other agent.
+fn robots_rule_for<'a>(robots: &'a str, bot: &str) -> Option<&'a str> {
+    let agent = format!("User-agent: {bot}");
+    let mut lines = robots.lines().skip_while(|line| *line != agent);
+    lines.next()?;
+    lines.find(|line| !line.starts_with("User-agent: "))
+}
+
+/// `/robots.txt`: www's rule (search and answer bots allowed, training
+/// bots refused), the sitemap named last, GET and HEAD, asked not to be
+/// indexed itself (`X-Robots-Tag`).
 #[tokio::test]
 #[allow(clippy::await_holding_lock)]
-async fn robots_txt_allows_everything_and_names_the_sitemap() {
+async fn robots_txt_is_www_s_rule_and_names_the_sitemap() {
     let _one = exclusive();
     let addr = mock_server().await;
     for method in ["GET", "HEAD"] {
@@ -797,15 +819,21 @@ async fn robots_txt_allows_everything_and_names_the_sitemap() {
         );
         assert_eq!(answer.header("x-robots-tag"), Some("noindex"), "{method}");
         if method == "GET" {
-            let lines: Vec<&str> = answer.body.lines().collect();
-            assert!(lines.contains(&"User-agent: *"), "{}", answer.body);
-            assert!(lines.contains(&"Allow: /"), "{}", answer.body);
-            assert!(
-                lines.contains(&"Sitemap: https://search.palicanon.app/sitemap.xml"),
-                "{}",
-                answer.body
+            let body = answer.body.as_str();
+            assert_eq!(body, crate::seo::robots::robots_txt());
+            for (bot, rule) in [
+                ("Googlebot", "Allow: /"),
+                ("GPTBot", "Disallow: /"),
+                ("Applebot", "Allow: /"),
+                ("Applebot-Extended", "Disallow: /"),
+            ] {
+                assert_eq!(robots_rule_for(body, bot), Some(rule), "{bot}: {body}");
+            }
+            assert_eq!(
+                body.lines().rfind(|line| !line.is_empty()),
+                Some("Sitemap: https://search.palicanon.app/sitemap.xml"),
+                "{body}"
             );
-            assert!(!answer.body.contains("Disallow"), "{}", answer.body);
         } else {
             assert_eq!(answer.body, "", "HEAD: no body");
         }
@@ -879,4 +907,278 @@ async fn robots_and_sitemap_are_behind_the_origin_guard() {
         let answer = get_with(guarded, path, &[(ORIGIN_HEADER, SECRET)]).await;
         assert_eq!(answer.status, Some(200), "{path}");
     }
+}
+
+// The head of every page (task 039).
+
+/// The home's title, the same English sentence in every language.
+const HOME_TITLE: &str = "PaliCanon Search: search the Pāli Canon by words or by meaning";
+
+/// The robots meta of a page that asks not to be indexed.
+const ROBOTS_NOINDEX: &str = r#"<meta name="robots" content="noindex">"#;
+
+/// The share card's seven tags, the same on every page.
+const SHARE_CARD: [&str; 7] = [
+    r#"<meta property="og:type" content="website">"#,
+    r#"<meta property="og:site_name" content="PaliCanon Search">"#,
+    r#"<meta property="og:image" content="https://search.palicanon.app/og.png">"#,
+    r#"<meta property="og:image:width" content="1200">"#,
+    r#"<meta property="og:image:height" content="630">"#,
+    r#"<meta property="og:image:alt" content="Search the Pāli Canon by words or by meaning.">"#,
+    r#"<meta name="twitter:card" content="summary_large_image">"#,
+];
+
+/// The document's `<head>`, from `<head>` to `</head>` (empty without one).
+fn head_of(body: &str) -> &str {
+    let start = body.find("<head>").unwrap_or(body.len());
+    let rest = body.get(start..).unwrap_or_default();
+    rest.get(..rest.find("</head>").unwrap_or(rest.len()))
+        .unwrap_or_default()
+}
+
+/// The locale's `seo_description` in `lang` (en, fr, vi).
+fn seo_description(lang: &str) -> String {
+    let json = match lang {
+        "fr" => include_str!("../../locales/fr.json"),
+        "vi" => include_str!("../../locales/vi.json"),
+        _ => include_str!("../../locales/en.json"),
+    };
+    let strings: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+    strings["seo_description"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The `content` of the head's meta opened by `opening` (`name="..."` or
+/// `property="..."`), its entities decoded; `None` without that meta.
+fn meta_content(head: &str, opening: &str) -> Option<String> {
+    let open = format!(r#"<meta {opening} content=""#);
+    let rest = head.split_once(open.as_str())?.1;
+    let raw = rest.split_once('"')?.0;
+    Some(
+        raw.replace("&#x27;", "'")
+            .replace("&#39;", "'")
+            .replace("&quot;", "\"")
+            .replace("&amp;", "&"),
+    )
+}
+
+/// The head's `<title>`, `<meta>` and `<link>` tags, in order, but the
+/// bundle's two links (their `crossorigin` nonce changes on each request).
+fn head_tags(head: &str) -> Vec<&str> {
+    head.split('<')
+        .filter(|tag| {
+            ["title>", "meta ", "link "]
+                .iter()
+                .any(|t| tag.starts_with(t))
+        })
+        .filter(|tag| !tag.contains("crossorigin="))
+        .collect()
+}
+
+/// The home's head, `case` naming the request: its title, the English
+/// description, the canonical `/`, the `og:*` mirrors, no robots meta.
+fn assert_the_home_head(page: &Http, case: &str) {
+    assert_eq!(page.status, Some(200), "{case}: {}", page.body);
+    let head = head_of(&page.body);
+    let description = seo_description("en");
+    assert!(
+        head.contains(&format!("<title>{HOME_TITLE}</title>")),
+        "{case}: {head}"
+    );
+    assert_eq!(
+        meta_content(head, r#"name="description""#),
+        Some(description.clone()),
+        "{case}"
+    );
+    // leptos_meta's `Link` writes `href` before `rel`.
+    let canonical = r#"<link href="https://search.palicanon.app/" rel="canonical">"#;
+    assert_eq!(head.matches(canonical).count(), 1, "{case}: {head}");
+    assert_eq!(
+        meta_content(head, r#"property="og:title""#).as_deref(),
+        Some(HOME_TITLE),
+        "{case}"
+    );
+    assert_eq!(
+        meta_content(head, r#"property="og:description""#),
+        Some(description),
+        "{case}"
+    );
+    let url = meta_content(head, r#"property="og:url""#);
+    assert_eq!(
+        url.as_deref(),
+        Some("https://search.palicanon.app/"),
+        "{case}"
+    );
+    assert!(!page.body.contains(r#"name="robots""#), "{case}: {head}");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_home_head_has_its_title_description_canonical_and_og() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    assert_the_home_head(&get(addr, "/").await, "/");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_url_without_a_query_is_the_home_whatever_else_it_holds() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    for path in ["/?passage=2", "/?c=mn&mode=words", "/?q=%20"] {
+        assert_the_home_head(&get(addr, path).await, path);
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn a_page_of_results_is_not_indexed_and_has_no_canonical() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    let description = seo_description("en");
+    for path in ["/?q=metta", "/?q=metta&c=mn"] {
+        let page = get(addr, path).await;
+        assert_eq!(page.status, Some(200), "{path}: {}", page.body);
+        let head = head_of(&page.body);
+        assert!(
+            head.contains(&format!("<title>{HOME_TITLE}</title>")),
+            "{path}: {head}"
+        );
+        assert_eq!(
+            meta_content(head, r#"name="description""#),
+            Some(description.clone()),
+            "{path}"
+        );
+        assert_eq!(
+            meta_content(head, r#"property="og:title""#).as_deref(),
+            Some(HOME_TITLE),
+            "{path}"
+        );
+        let og_description = meta_content(head, r#"property="og:description""#);
+        assert_eq!(og_description, Some(description.clone()), "{path}");
+        assert_eq!(head.matches(ROBOTS_NOINDEX).count(), 1, "{path}: {head}");
+        assert!(!page.body.contains(r#"rel="canonical""#), "{path}: {head}");
+        assert!(!page.body.contains(r#""og:url""#), "{path}: {head}");
+        assert!(!page.body.contains("application/ld+json"), "{path}: {head}");
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_head_of_a_page_of_results_does_not_depend_on_the_query() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    let plain = get(addr, "/?q=metta").await;
+    let hostile = get(
+        addr,
+        "/?q=%3C%2Ftitle%3E%3Cscript%3Ealert(1)%3C%2Fscript%3E",
+    )
+    .await;
+    assert_eq!(hostile.status, Some(200), "{}", hostile.body);
+    let (plain, hostile) = (head_of(&plain.body), head_of(&hostile.body));
+    assert!(!head_tags(plain).is_empty(), "{plain}");
+    assert_eq!(head_tags(plain), head_tags(hostile));
+    assert!(!hostile.contains("alert(1)"), "{hostile}");
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn every_page_carries_the_share_card() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    for path in ["/", "/?q=metta", "/nope"] {
+        let page = get(addr, path).await;
+        let head = head_of(&page.body);
+        for tag in SHARE_CARD {
+            assert_eq!(head.matches(tag).count(), 1, "{path}: {tag}: {head}");
+        }
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_home_has_the_website_json_ld() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    let page = get(addr, "/").await;
+    let open = r#"type="application/ld+json""#;
+    assert_eq!(page.body.matches(open).count(), 1, "{}", page.body);
+    let head = head_of(&page.body);
+    let text = head.split_once(open).map_or("", |(_, rest)| rest);
+    let text = text.split_once('>').map_or("", |(_, rest)| rest);
+    let text = text.split_once("</script>").map_or("", |(text, _)| text);
+    assert!(!text.contains('<'), "{text}");
+    let graph: serde_json::Value = serde_json::from_str(text).unwrap_or_default();
+    let nodes = graph["@graph"].as_array().cloned().unwrap_or_default();
+    assert!(
+        nodes.iter().any(|node| node["@type"] == "WebSite"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_home_title_is_english_in_every_language() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    for lang in ["fr", "vi"] {
+        let cookie = format!("pc_lang={lang}");
+        let page = get_with(addr, "/", &[("Cookie", cookie.as_str())]).await;
+        assert!(page.body.contains(&format!(r#"lang="{lang}""#)), "{lang}");
+        let head = head_of(&page.body);
+        assert!(
+            head.contains(&format!("<title>{HOME_TITLE}</title>")),
+            "{lang}: {head}"
+        );
+        let og_title = meta_content(head, r#"property="og:title""#);
+        assert_eq!(og_title.as_deref(), Some(HOME_TITLE), "{lang}");
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn the_description_follows_the_language() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    for lang in ["en", "fr", "vi"] {
+        let cookie = format!("pc_lang={lang}");
+        let page = get_with(addr, "/", &[("Cookie", cookie.as_str())]).await;
+        let head = head_of(&page.body);
+        let description = Some(seo_description(lang));
+        assert_eq!(
+            meta_content(head, r#"name="description""#),
+            description,
+            "{lang}"
+        );
+        let og_description = meta_content(head, r#"property="og:description""#);
+        assert_eq!(og_description, description, "{lang}");
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn each_document_has_one_title() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    for path in ["/", "/?q=metta", "/nope"] {
+        let page = get(addr, path).await;
+        assert_eq!(
+            page.body.matches("<title").count(),
+            1,
+            "{path}: {}",
+            page.body
+        );
+    }
+}
+
+#[tokio::test]
+#[allow(clippy::await_holding_lock)]
+async fn og_png_is_served() {
+    let _one = exclusive();
+    let addr = mock_server().await;
+    let image = get(addr, "/og.png").await;
+    assert_eq!(image.status, Some(200), "{}", image.body);
+    assert_eq!(image.header("content-type"), Some("image/png"));
 }

@@ -35,7 +35,7 @@ pub mod release;
 #[cfg(feature = "ssr")]
 pub mod router;
 pub mod search;
-#[cfg(feature = "ssr")]
+#[cfg(feature = "site")]
 mod seo;
 pub mod telemetry;
 pub mod ui;

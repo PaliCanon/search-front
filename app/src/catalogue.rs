@@ -82,8 +82,8 @@ mod tests {
     /// word: "Collection", "Site" (today's site's `footer.nav`),
     /// "passage(s)" (its results count) and "Audio" (the rail's entry) are
     /// French as well. "404" is a
-    /// numeral, "Anattā — PaliCanon" is a title, and "Anattā" is a Pāli
-    /// term in all languages.
+    /// numeral, and "Anattā" (the not-found page's title and heading) is a
+    /// Pāli term in all languages.
     const SAME_AS_ENGLISH: [(&str, &str); 10] = [
         ("fr", "collection_label"),
         ("fr", "nav_audio"),

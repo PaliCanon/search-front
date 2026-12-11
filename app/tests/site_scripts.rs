@@ -171,7 +171,7 @@ const RELEASE_METAS: &str = "<meta name=\"search-release-env\" content=\"main\">
 /// `head` after the title (the release metas live there).
 fn page_with_head(head: &str, extra: &str) -> String {
     format!(
-        "<!DOCTYPE html><html><head><title>PaliCanon — Search</title>{head}\
+        "<!DOCTYPE html><html><head><title>PaliCanon Search: search the Pāli Canon by words or by meaning</title>{head}\
          <link rel=\"preload\" href=\"{WASM}\" as=\"fetch\" type=\"application/wasm\">\
          </head><body>{extra}</body></html>"
     )

@@ -8,15 +8,17 @@ use leptos_i18n::td_string;
 use leptos_meta::{Meta, Title};
 
 use crate::catalogue::strings;
+use crate::seo::titles::document;
 
 /// The not-found page: a centred column with the brand, eyebrow, title, body,
-/// and home link. Sets the page title, disallows indexing.
+/// and home link. Sets the page title (`Anattā · PaliCanon Search`,
+/// `crate::seo::titles::document`), disallows indexing, names no canonical.
 #[component]
 pub fn NotFoundPage() -> impl IntoView {
     let t = strings();
     move || {
         let locale = t.locale();
-        let head_title = td_string!(locale, notfound_head_title);
+        let head_title = document(td_string!(locale, notfound_head_title));
         view! {
             <Title text=head_title />
             <Meta name="robots" content="noindex" />

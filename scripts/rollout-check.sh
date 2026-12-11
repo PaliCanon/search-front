@@ -193,7 +193,7 @@ fi
 
 status="$(fetch / root "$who")"
 expect root root / "$status" 200
-grep -aFq 'PaliCanon — Search' "$work/root.body" || fail root "/ does not name the page"
+grep -aFq 'PaliCanon Search' "$work/root.body" || fail root "/ does not name the page"
 echo "rollout-check: root ok"
 
 # meta_content NAME: prints the content attribute of the first <meta> tag whose

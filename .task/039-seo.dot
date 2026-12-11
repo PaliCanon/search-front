@@ -1,0 +1,75 @@
+// The validated design of task 039: Studio diagram #70 (2qc07tmilmgt), version 5, made current on
+// 2026-12-11 at the user's word ("aller !"). Version 1 is the site as it was on origin/main 33b0f45.
+// Read by sage (role-design) and gemini (sec-trust); their points are in .task/039-seo.md, Design.
+digraph G {
+  rankdir=LR;
+  subgraph cluster_c1 {
+    label="app/src/router.rs";
+    router [label="router::router: /healthz, seo::routes, moved::routes (301 to www), the pages, then the fallback; body limit, telemetry, the origin guard outermost"];
+    fallback [label="file_and_error_handler(shell): the files of app/public; anything else renders the not-found page with a 404"];
+  }
+  subgraph cluster_c2 {
+    label="app/src/seo.rs";
+    seo_routes [label="seo::routes: /robots.txt and /sitemap.xml, answered without rendering the app, each with X-Robots-Tag: noindex"];
+    robots [label="seo::robots (new module, ssr only): ALLOWED_BOTS (10), DISALLOWED_BOTS (11), robots_txt(). www's rule in three groups, then the Sitemap line. Audio's file, with its six tests", code="ALLOWED_BOTS: Googlebot, Bingbot, DuckDuckBot, Applebot, OAI-SearchBot, ChatGPT-User, PerplexityBot, Perplexity-User, Claude-SearchBot, Claude-User\nDISALLOWED_BOTS: GPTBot, CCBot, Google-Extended, ClaudeBot, anthropic-ai, Bytespider, Amazonbot, meta-externalagent, Applebot-Extended, Diffbot, cohere-ai\nSource: www/src/lib/seo/robots.ts (the user's rule of 2026-10-14), as copied in audio/app/src/seo/robots.rs.\nFile shape: the comment 'Search and answer bots: welcome.', the allowed group, 'Allow: /'; the comment 'Bots that collect text to train models: no.', the refused group, 'Disallow: /'; the comment 'Everyone else.', 'User-agent: *', 'Allow: /'; then 'Sitemap: https://search.palicanon.app/sitemap.xml'.\nTests: exactly these two lists and '*'; Googlebot under Allow; GPTBot under Disallow; Applebot under Allow and Applebot-Extended under Disallow; no bot in both lists; the Sitemap line. The router test that says 'no Disallow' is rewritten.\nrobots.txt asks, it does not enforce: a bot that lies about its name is Cloudflare's to stop."];
+    sitemap [label="seo::sitemap: one url, the home, with its x-default alternate"];
+    site_head [label="seo::SiteHead (new), on every page: og:type website, og:site_name 'PaliCanon Search', og:image (absolute /og.png), its width, height and alt, twitter:card summary_large_image"];
+    page_head [label="seo::PageHead (new): title, description, og:title, og:description. Indexable: the canonical link and og:url too. Not indexable: a robots noindex meta, no canonical, no og:url", code="Audio's PageHead (audio/app/src/seo.rs:57), with one difference: og:url goes with the canonical link. On a page of results a share card whose og:url is the home would send its reader to the home, without the query.\nProps: title, description, path, noindex. Plain strings.\nThe document's title is titles::document(title): HOME as it is, any other title with ' · PaliCanon Search'."];
+    titles [label="seo::titles (new): HOME = 'PaliCanon Search: search the Pāli Canon by words or by meaning', English in every interface language; document(title) appends ' · PaliCanon Search'", code="Tests (after sage's reading, role-design): document(HOME) is HOME, with no suffix; document('Anattā') is 'Anattā · PaliCanon Search' (a middle dot, no em dash); HOME holds no em dash."];
+    json_ld [label="seo::json_ld (new): website() (WebSite: name, url, isPartOf PaliCanon), script(nodes) (serde_json, then every '<' escaped), the JsonLd component. No SearchAction. Audio's file", code="Audio's json_ld.rs, the parts a one-page site needs: website(), script(), JsonLd.\nEscaping seam: serialize with serde_json::to_string, then replace every '<' by its six-character JSON escape. After serialization, never before.\nThe block holds constants only (the name, two URLs): no string from a request or a locale. The escape stays, tested, so a later node cannot close the script element.\nTest: the script's text parses back with serde_json::from_str and holds no '<'."];
+    refused_search_action [label="🔴 refused: SearchAction in the structured data (www 003's ruling; Google retired the sitelinks search box in 2024)"];
+  }
+  subgraph cluster_c3 {
+    label="app/src/app.rs";
+    document [label="app::document: html lang and data-theme from the cookies; charset, viewport, the release metas, the icon, the stylesheet, the scripts, MetaTags"];
+    app [label="app::App: the language, the meta context, the default Title 'PaliCanon Search' (no em dash), SiteHead, the Router and Layout", code="One title element: leptos_meta keeps the last Title set, so the default 'PaliCanon Search' shows only where no page sets one. A test counts the title elements of the documents of /, /?q=metta and /nope: exactly one each."];
+    layout [label="app::Layout: as today, plus RouteHead beside the routes. The fragment (SearchRoutes) still sets no head: the PaliCanon app mounts it without this shell"];
+    route_head [label="app::RouteHead (new, site only), in Layout under the Router. On the path '/': PageHead, indexable when page::is_home says so, with the WebSite JSON-LD then. On any other path: nothing", code="Decision table (GET, then what the head holds beside SiteHead):\n/ : the home's head: title HOME, description (seo_description in the render's language), canonical https://search.palicanon.app/, og:title, og:description, og:url, the WebSite JSON-LD; no robots meta\n/?passage=2, /?c=mn&mode=words, /?q=%20 : the same home's head, canonical '/' (each is the home)\n/?q=metta, /?q=metta&c=mn : title HOME, description, og:title, og:description, robots noindex; no canonical, no og:url, no JSON-LD\n/nope : nothing from RouteHead; NotFoundPage sets its title and its noindex\nWho decides 'indexable': page::is_home(query), the function SearchPage uses to choose the home or the results. There is no second rule.\nThe query is never written in the head: RouteHead takes one boolean from it and writes constants and a locale string. No user input reaches a tag, so there is nothing to escape.\nReactivity: RouteHead reads the router's location (path, query map) through a Memo and renders under a closure, so a search made in the browser swaps the head; PageHead takes plain strings (audio: a closure over a page's own signal panicked on a disposed signal under Suspense). The signals read here are the router's, alive as long as Layout.\nSite only: Layout is the site's shell. The fragment (SearchProvider, SearchRoutes) is what the PaliCanon app mounts, and it sets no head.\nTests, through the router: each row above; the home's title with pc_lang=fr and pc_lang=vi cookies (the English constant); the description in en, fr and vi.\nTest added after gemini's reading (sec-trust): a results page's head does not depend on the query's text. /?q=metta and /?q=</title><script>alert(1)</script> give the same title, metas and links; the second one's head holds no 'alert(1)'. It fails the day someone writes the query in a tag."];
+  }
+  subgraph cluster_c4 {
+    label="app/src/page.rs, app/src/components/";
+    search_page [label="page::SearchPage, in the fragment the PaliCanon app also mounts: the home while page::is_home, the results otherwise. Still sets no head"];
+    home_view [label="page::home_view: the brand (h1), the search bar, three example searches (links to /?q=…), the verse ?passage= names (four verses)"];
+    results_view [label="page::results_view: the bar, the filters, the hits of the search the URL asks (?q=, ?mode=, ?c=), rendered on the server"];
+    not_found [label="NotFoundPage: its title becomes 'Anattā · PaliCanon Search' through titles::document (the em dash goes); the robots noindex meta and the 404 stay"];
+    is_home [label="page::is_home(params) (new, pub(crate)): ?q= is empty once trimmed. SearchKey::is_blank and RouteHead both call it: one rule says 'this URL is the home'", code="Unit test, a table on the function itself (after sage's reading, role-design):\nhome: no q; q=''; q=' '; q='%20' once decoded; only passage=2; only c=mn and mode=words\nnot the home: q='metta'; q=' metta '; q='metta' with c=mn\nNo other parameter turns a URL with a query into the home, or a URL without one into a page of results."];
+    refused_query_title [label="🔴 refused here: the query in a results page's title ('dukkha · PaliCanon Search'). User input written in the head, and a change a visitor sees: its own task"];
+  }
+  subgraph cluster_c5 {
+    label="data";
+    locales [label="app/locales/{en,fr,vi}.json: plus seo_description (www's home copy for Search, 'Canon pāli' in French); notfound_head_title loses its em dash", code="seo_description, proposed, the user's to check on the branch (source: www/content/{en,fr,vi}/home/search.md):\nen: Search the whole Pāli Canon to study it: by sutta, by keywords or by meaning, in English, French or Vietnamese.\nfr: Cherchez dans tout le Canon pāli pour l'étudier : par sutta, par mots-clés ou par sens, en français, en anglais ou en vietnamien.\nvi: Tìm trong toàn bộ Kinh tạng Pāli để học: theo bài kinh, theo từ khóa hoặc theo ý nghĩa, bằng tiếng Việt, tiếng Anh hoặc tiếng Pháp.\nThe share image's sentence and alt: Search the Pāli Canon by words or by meaning."];
+    public [label="app/public/: favicon.ico, lotus.png, brand/, fonts/, and og.png (GET /og.png is 200 image/png)"];
+    og_image [label="app/public/og.png (new): 1200x630, audio's card with 'PaliCanon Search' and its sentence; made by scripts/make-og.sh from scripts/og-card.html with headless Chrome", code="scripts/make-og.sh renders scripts/og-card.html with headless Chrome to app/public/og.png, 1200 by 630 (audio/tools/make_og.sh and og_card.html are the model: the lotus, the name, one sentence).\nCard: 'PaliCanon Search', then 'Search the Pāli Canon by words or by meaning.'\nServed by the fallback's file handler, like lotus.png; behind the origin guard like every route.\nTest: the committed file is a PNG of 1200 by 630 (its header read); GET /og.png is 200 image/png through the router."];
+    one_source [label="⚪ not this task: the two bot lists now live in www, audio, search-front and learn-pali. One source (ui-lib) is its own task"];
+  }
+  app -> layout;
+  app -> site_head;
+  document -> app;
+  fallback -> document [label="renders, 404"];
+  fallback -> og_image [label="serves"];
+  fallback -> public [label="serves"];
+  home_view -> locales;
+  json_ld -> refused_search_action [label="refused"];
+  layout -> not_found [label="fallback"];
+  layout -> route_head;
+  layout -> search_page;
+  not_found -> locales;
+  not_found -> titles [label="document"];
+  page_head -> titles [label="document"];
+  robots -> one_source [label="the lists"];
+  route_head -> is_home [label="indexable?"];
+  route_head -> json_ld [label="the home only"];
+  route_head -> locales [label="description"];
+  route_head -> page_head;
+  route_head -> refused_query_title [label="refused"];
+  route_head -> titles;
+  router -> document [label="renders"];
+  router -> fallback;
+  router -> seo_routes;
+  search_page -> home_view [label="blank q"];
+  search_page -> is_home;
+  search_page -> results_view [label="a query"];
+  seo_routes -> robots;
+  seo_routes -> sitemap;
+  site_head -> og_image;
+}

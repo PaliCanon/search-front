@@ -31,6 +31,33 @@ visitor's language (ui-lib's `resolve_language`: cookie `pc_lang`, then
 `Cache-Control: no-cache` and `Vary: Cookie, Accept-Language`. Any other path
 is the 404 page.
 
+## Search engines
+
+`/robots.txt` follows www's rule (`www/src/lib/seo/robots.ts`, copied in
+`app/src/seo/robots.rs`): the search and AI-answer bots allowed, the
+AI-training bots refused, everyone else allowed; it names the sitemap.
+`/sitemap.xml` lists the home only, with its `x-default` alternate (the
+language is negotiated on that one URL). Both answer `X-Robots-Tag: noindex`.
+
+Every page's head carries the share card: `og:type` `website`,
+`og:site_name` `PaliCanon Search`, `og:image` (`/og.png`, 1200 by 630), its
+width, height and alt, and `twitter:card` `summary_large_image`. The home
+(`/` without a query, whatever else the URL holds: `?passage=`, `?c=`,
+`?mode=`) has the title `PaliCanon Search: search the Pāli Canon by words or
+by meaning` (English in every language), the meta description in the
+page's language, `<link rel="canonical">` to `/`, `og:title`,
+`og:description`, `og:url`, and one `application/ld+json` script, the
+site's `WebSite`, part of PaliCanon. A page of results (`/?q=...`) has the
+same title and description, the robots `noindex` meta, no canonical, no
+`og:url` and no structured data; the query reaches no tag. The not-found
+page is `Anattā · PaliCanon Search`, a 404 with the robots `noindex` meta.
+The head follows the router's location, so a search made in the browser
+swaps it (`app/src/app.rs`, `RouteHead`; the pieces in `app/src/seo.rs`).
+
+The share image is made from the card `scripts/og-card.html` by
+`bash scripts/make-og.sh` (headless Chrome), re-run from the repository's
+root; it overwrites `app/public/og.png`.
+
 ## Inside the PaliCanon app (task 021)
 
 The PaliCanon app (Tauri, client side, offline) mounts Search under `/search`

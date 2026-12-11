@@ -83,7 +83,7 @@ run_checks() { # port secret
   get "$port" / "$work/root" "$secret" || fail root "no answer on port $port"
   status="$(status_of "$work/root")"
   [ "$status" = 200 ] || fail root "/ answered $status (200 wanted)"
-  grep -aFq 'PaliCanon — Search' "$work/root" || fail root "/ does not name the page"
+  grep -aFq 'PaliCanon Search' "$work/root" || fail root "/ does not name the page"
   echo "smoke: root ok"
 
   get "$port" / "$work/open" || fail guard "no answer without the header"

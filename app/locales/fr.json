@@ -34,7 +34,7 @@
   "no_result_title": "Aucun passage ne correspond à",
   "notfound_body": "Vous cherchiez une page ici et n’y avez trouvé aucun soi. Comme toute chose conditionnée, cette adresse est apparue, et a déjà disparu.",
   "notfound_eyebrow": "404",
-  "notfound_head_title": "Anattā — PaliCanon",
+  "notfound_head_title": "Anattā",
   "notfound_home": "Revenir à la recherche",
   "notfound_title": "Anattā",
   "passage_another": "Un autre passage",
@@ -47,6 +47,7 @@
   "search_label": "Chercher dans les textes",
   "search_placeholder": "Chercher dans le Canon pāli",
   "search_submit": "Rechercher",
+  "seo_description": "Cherchez dans tout le Canon pāli pour l'étudier : par sutta, par mots-clés ou par sens, en français, en anglais ou en vietnamien.",
   "social_app": "L’app iPhone",
   "social_instagram": "Suivre @daily_sutta sur Instagram",
   "social_kofi": "Soutenir sur Ko-fi"

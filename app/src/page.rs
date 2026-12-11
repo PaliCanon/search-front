@@ -57,6 +57,20 @@ struct SearchKey {
     passage: String,
 }
 
+/// Whether a query's text asks nothing: empty once trimmed. The one rule
+/// [`SearchKey::is_blank`] (the page) and `is_home` (its head) share, so
+/// the two cannot disagree on which URL is the home.
+fn blank_query(q: &str) -> bool {
+    q.trim().is_empty()
+}
+
+/// Whether one URL's query parameters are the home: `?q=` absent or empty
+/// once trimmed, whatever else they hold (`?passage=`, `?c=`, `?mode=`).
+#[cfg(feature = "site")]
+pub(crate) fn is_home(params: &ParamsMap) -> bool {
+    blank_query(&params.get("q").unwrap_or_default())
+}
+
 impl SearchKey {
     /// The key of one URL's query parameters.
     fn read(params: &ParamsMap, language: Language) -> Self {
@@ -71,7 +85,7 @@ impl SearchKey {
 
     /// No query to search: the page is the home.
     fn is_blank(&self) -> bool {
-        self.q.trim().is_empty()
+        blank_query(&self.q)
     }
 
     /// Whether `other` asks the same search: the query, the language, the
@@ -346,6 +360,53 @@ mod tests {
         let mut params = ParamsMap::new();
         params.insert("q", q.to_owned());
         SearchKey::read(&params, Language::En)
+    }
+
+    /// One row of the home's table: the URL, its decoded parameters, and
+    /// whether it is the home.
+    type HomeRow = (&'static str, &'static [(&'static str, &'static str)], bool);
+
+    /// The URLs of the home's table.
+    const HOME_TABLE: [HomeRow; 8] = [
+        ("/", &[], true),
+        ("/?q=", &[("q", "")], true),
+        ("/?q=%20", &[("q", " ")], true),
+        ("/?passage=2", &[("passage", "2")], true),
+        ("/?c=mn&mode=words", &[("c", "mn"), ("mode", "words")], true),
+        ("/?q=metta", &[("q", "metta")], false),
+        ("/?q=%20metta%20", &[("q", " metta ")], false),
+        ("/?q=metta&c=mn", &[("q", "metta"), ("c", "mn")], false),
+    ];
+
+    fn params_of(pairs: &[(&'static str, &str)]) -> ParamsMap {
+        let mut params = ParamsMap::new();
+        for (name, value) in pairs {
+            params.insert(*name, (*value).to_owned());
+        }
+        params
+    }
+
+    /// A URL is the home when its `?q=` is absent or blank, whatever else
+    /// it holds.
+    #[test]
+    fn a_url_is_the_home_when_its_query_is_blank() {
+        for (url, pairs, home) in HOME_TABLE {
+            assert_eq!(is_home(&params_of(pairs)), home, "{url}");
+        }
+    }
+
+    /// The page (`SearchKey::is_blank`) and its head (`is_home`) agree on
+    /// every URL of the table.
+    #[test]
+    fn the_key_and_the_head_agree_on_the_home() {
+        for (url, pairs, _) in HOME_TABLE {
+            let params = params_of(pairs);
+            assert_eq!(
+                SearchKey::read(&params, Language::En).is_blank(),
+                is_home(&params),
+                "{url}"
+            );
+        }
     }
 
     /// The Resource refetches when its key changes: the padded and the
